@@ -1,4 +1,4 @@
-// rubiks-two-phase-solver 闂?a two-phase (Kociemba) Rubik's Cube solver for make.fun's
+﻿// rubiks-two-phase-solver 闂?a two-phase (Kociemba) Rubik's Cube solver for make.fun's
 // rubiks-cube-solver-01 bounty. Node 22 runs this file as TypeScript by stripping its types, so
 // it is plain JavaScript with annotations. No dependencies, no network, no clock: every search is
 // bounded by a node count, so two executions of a set write the same bytes.
@@ -359,35 +359,49 @@ function consider(): void {
   // Replay the phase-1 path on the cube itself: the permutation coordinates are meaningful only
   // once the cube is in G1, so they are read from the replayed state, never tracked through moves
   // that leave G1.
-  const at = applyPath(startCube, p1Path);
-  g1cp = permRank(at.cp, 8);
-  g1ep = permRank(at.ep.slice(0, 8), 8);
-  g1sp = permRank([at.ep[8] - 8, at.ep[9] - 8, at.ep[10] - 8, at.ep[11] - 8], 4);
+  replayInto(startCube, p1Path);
+  for (let i = 0; i < 8; i++) g1c[i] = buf.ep[i];
+  for (let i = 0; i < 4; i++) g1s[i] = buf.ep[8 + i] - 8;
+  g1cp = permRank(buf.cp, 8);
+  g1ep = permRank(g1c, 8);
+  g1sp = permRank(g1s, 4);
+
+  // Many phase-1 paths lead to the same G1 state; once one has failed under a limit, every
+  // smaller limit fails too, and the target only shrinks, so the state is skipped from then on.
+  const key = (g1cp * 40320 + g1ep) * 24 + g1sp;
+  if (tried.has(key)) return;
 
   const p2 = phase2(g1cp, g1ep, g1sp, limit);
-  if (p2 === null) return;
+  if (p2 === null) { tried.add(key); return; }
   const total = p1Path.concat(p2);
-  if (total.length > targetL) return;
+  if (total.length > targetL) { tried.add(key); return; }
   if (best === null || total.length < best.length) {
     best = { moves: total, length: total.length };
     improvementFound = true;
   }
 }
 
-/** The cube after the given moves, applied in order. */
-function applyPath(cube: Cubie, moves: number[]): Cubie {
-  const cp = cube.cp.slice(), co = cube.co.slice(), ep = cube.ep.slice(), eo = cube.eo.slice();
-  for (const m of moves) {
-    const mv = MOVES[m];
-    const ncp = new Array<number>(8), nco = new Array<number>(8);
-    const nep = new Array<number>(12), neo = new Array<number>(12);
-    for (let i = 0; i < 8; i++) { ncp[i] = cp[mv.cp[i]]; nco[i] = (co[mv.cp[i]] + mv.co[i]) % 3; }
-    for (let i = 0; i < 12; i++) { nep[i] = ep[mv.ep[i]]; neo[i] = (eo[mv.ep[i]] + mv.eo[i]) % 2; }
-    for (let i = 0; i < 8; i++) { cp[i] = ncp[i]; co[i] = nco[i]; }
-    for (let i = 0; i < 12; i++) { ep[i] = nep[i]; eo[i] = neo[i]; }
+const buf: Cubie = { cp: new Array<number>(8), co: new Array<number>(8), ep: new Array<number>(12), eo: new Array<number>(12) };
+const tmp: Cubie = { cp: new Array<number>(8), co: new Array<number>(8), ep: new Array<number>(12), eo: new Array<number>(12) };
+const g1c: number[] = new Array<number>(8);
+const g1s: number[] = new Array<number>(4);
+let tried: Set<number> = new Set<number>();
+
+/** The cube after the given moves, applied in order, written into `buf` (no allocation per move). */
+function replayInto(cube: Cubie, moves: number[]): void {
+  for (let i = 0; i < 8; i++) { buf.cp[i] = cube.cp[i]; buf.co[i] = cube.co[i]; }
+  for (let i = 0; i < 12; i++) { buf.ep[i] = cube.ep[i]; buf.eo[i] = cube.eo[i]; }
+  for (let m = 0; m < moves.length; m++) {
+    const mv = MOVES[moves[m]];
+    for (let i = 0; i < 8; i++) { tmp.cp[i] = buf.cp[mv.cp[i]]; tmp.co[i] = (buf.co[mv.cp[i]] + mv.co[i]) % 3; }
+    for (let i = 0; i < 12; i++) { tmp.ep[i] = buf.ep[mv.ep[i]]; tmp.eo[i] = (buf.eo[mv.ep[i]] + mv.eo[i]) % 2; }
+    for (let i = 0; i < 8; i++) { buf.cp[i] = tmp.cp[i]; buf.co[i] = tmp.co[i]; }
+    for (let i = 0; i < 12; i++) { buf.ep[i] = tmp.ep[i]; buf.eo[i] = tmp.eo[i]; }
   }
-  return { cp, co, ep, eo };
 }
+
+/** The order the six faces are tried in at the current phase-1 depth. */
+const faceOrder: number[] = [0, 1, 2, 3, 4, 5];
 
 /** Enumerate phase-1 solutions of exactly `depth` moves, over (twist, flip, slice) alone. */
 function dfs1(t: number, f2: number, s: number, depth: number, lastFace: number): void {
@@ -398,14 +412,17 @@ function dfs1(t: number, f2: number, s: number, depth: number, lastFace: number)
     if (t === 0 && f2 === 0 && s === 0) consider();
     return;
   }
-  for (let k = 0; k < 18; k++) {
-    const face = faceOf(k);
+  for (let fo = 0; fo < 6; fo++) {
+    const face = faceOrder[fo];
     if (face === lastFace) continue;
     if (lastFace >= 0 && face === OPPOSITE[lastFace] && face < lastFace) continue;
-    p1Path.push(k);
-    dfs1(twistMove[t * 18 + k], flipMove[f2 * 18 + k], sliceMove[s * 18 + k], depth - 1, face);
-    p1Path.pop();
-    if (layerStop1) return;
+    for (let p = 0; p < 3; p++) {
+      const k = face * 3 + p;
+      p1Path.push(k);
+      dfs1(twistMove[t * 18 + k], flipMove[f2 * 18 + k], sliceMove[s * 18 + k], depth - 1, face);
+      p1Path.pop();
+      if (layerStop1 || improvementFound) return;
+    }
   }
 }
 
@@ -415,15 +432,17 @@ function solveCube(cube: Cubie, budget: number): number[] {
   best = null;
   nodes1 = 0;
   nodes2 = 0;
+  tried = new Set<number>();
   p2Limit = Math.max(3_000_000, Math.floor(budget * 0.5));
 
   const MAX_D1 = 14;
-  const perDepth = Math.max(200_000, Math.floor(budget / 12));
+  const perDepth = Math.max(200_000, Math.floor(budget / 8));
 
   // Step 1: any solution at all, so no instance is ever left unanswered: the first phase-1
   // solution found, in deepening order, completed by phase 2.
   targetL = 40;
   improvementFound = false;
+  for (let fo = 0; fo < 6; fo++) faceOrder[fo] = fo;
   for (let d1 = 0; d1 <= MAX_D1 && best === null; d1++) {
     layerLimit1 = Math.min(budget, nodes1 + perDepth * 4);
     layerStop1 = false;
@@ -434,17 +453,24 @@ function solveCube(cube: Cubie, budget: number): number[] {
 
   // Step 2: shorten it. For each target one move under the best so far, look for a phase-1
   // solution whose phase-2 completion fits the target; the first hit lowers the target again.
-  // Nodes, never the clock, bound this: the run is byte-for-byte repeatable.
+  // A target gets several rounds, each trying the faces in another order and each phase-1 depth
+  // with its own slice of the budget, so a depth cut short in one round is reached in the next;
+  // a G1 state that already failed is never searched twice. Nodes, never the clock, bound all of
+  // it: the run is byte-for-byte repeatable.
   while (best !== null) {
     if (best.length <= 1 || nodes1 >= budget) break;
     targetL = best.length - 1;
     improvementFound = false;
-    for (let d1 = 0; d1 < targetL && !improvementFound; d1++) {
-      if (nodes1 >= budget) break;
-      layerLimit1 = Math.min(budget, nodes1 + perDepth);
-      layerStop1 = false;
-      p1Path.length = 0;
-      dfs1(t0, f0, s0, d1, -1);
+    for (let round = 0; round < 6 && !improvementFound && nodes1 < budget; round++) {
+      for (let d1 = 0; d1 < targetL && !improvementFound; d1++) {
+        if (nodes1 >= budget) break;
+        for (let fo = 0; fo < 6; fo++) faceOrder[fo] = (fo + d1 + round) % 6;
+        layerLimit1 = Math.min(budget, nodes1 + perDepth);
+        layerStop1 = false;
+        p1Path.length = 0;
+        dfs1(t0, f0, s0, d1, -1);
+        if (nodes1 >= budget) break;
+      }
     }
     if (!improvementFound) break;
   }
@@ -462,7 +488,7 @@ function main(): void {
     const text = readFileSync(join(INPUT_DIR, id, 'cube.txt'), 'utf8').trim();
     mkdirSync(join(OUTPUT_DIR, id), { recursive: true });
     const cube = fromFacelets(text);
-    const moves = cube === null ? [] : solveCube(cube, 60_000_000);
+    const moves = cube === null ? [] : solveCube(cube, 50_000_000);
     if (process.env.MAKEFUN_DEBUG) process.stderr.write(`${id}: ${moves.length} moves, ${nodes1} phase-1 nodes, ${nodes2} phase-2 nodes\n`);
     writeFileSync(join(OUTPUT_DIR, id, 'solution.txt'), moves.map((m) => MOVE_NAME[m]).join(' ') + '\n');
   }
@@ -470,6 +496,15 @@ function main(): void {
 }
 
 main();
+
+
+
+
+
+
+
+
+
 
 
 
