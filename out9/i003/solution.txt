@@ -1,1 +1,0 @@
-D F2 R' B U2 R U' L2 U' F2 L B' F2 U2 B2 U D' B2 L2 U
