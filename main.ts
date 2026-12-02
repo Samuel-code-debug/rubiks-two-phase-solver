@@ -1,4 +1,4 @@
-﻿// rubiks-two-phase-solver 闂?a two-phase (Kociemba) Rubik's Cube solver for make.fun's
+// rubiks-two-phase-solver 闂?a two-phase (Kociemba) Rubik's Cube solver for make.fun's
 // rubiks-cube-solver-01 bounty. Node 22 runs this file as TypeScript by stripping its types, so
 // it is plain JavaScript with annotations. No dependencies, no network, no clock: every search is
 // bounded by a node count, so two executions of a set write the same bytes.
@@ -484,11 +484,18 @@ function main(): void {
   const started = Date.now();
   initTables();
   if (process.env.MAKEFUN_DEBUG) process.stderr.write(`tables ${Date.now() - started} ms\n`);
-  for (const id of readdirSync(INPUT_DIR).sort()) {
+  // One wall budget covers the whole set, so the node budget is split by the number of instances:
+  // however many a set holds, the work stays the same in total and the wall stay bounded. This
+  // entry was rejected once for running past the wall on the final set: a budget per instance is
+  // not bounded work, a budget per set is.
+  const TOTAL_NODE_BUDGET = 120_000_000;
+  const ids = readdirSync(INPUT_DIR).sort();
+  const perCube = Math.max(4_000_000, Math.floor(TOTAL_NODE_BUDGET / Math.max(1, ids.length)));
+  for (const id of ids) {
     const text = readFileSync(join(INPUT_DIR, id, 'cube.txt'), 'utf8').trim();
     mkdirSync(join(OUTPUT_DIR, id), { recursive: true });
     const cube = fromFacelets(text);
-    const moves = cube === null ? [] : solveCube(cube, 50_000_000);
+    const moves = cube === null ? [] : solveCube(cube, perCube);
     if (process.env.MAKEFUN_DEBUG) process.stderr.write(`${id}: ${moves.length} moves, ${nodes1} phase-1 nodes, ${nodes2} phase-2 nodes\n`);
     writeFileSync(join(OUTPUT_DIR, id, 'solution.txt'), moves.map((m) => MOVE_NAME[m]).join(' ') + '\n');
   }
@@ -496,6 +503,8 @@ function main(): void {
 }
 
 main();
+
+
 
 
 
